@@ -229,6 +229,23 @@ pub struct BootstrapReport {
     pub dry_run: bool,
 }
 
+struct ProcessOutput {
+    success: bool,
+    stdout: Vec<u8>,
+}
+
+trait ProcessRunner {
+    fn output(&self, program: &str, args: &[OsString]) -> Result<ProcessOutput, BootstrapError>;
+    fn run_logged(
+        &self,
+        program: &str,
+        args: &[OsString],
+        log_path: &Path,
+    ) -> Result<(), BootstrapError>;
+}
+
+struct SystemProcessRunner;
+
 /// Plan or stage the rootfs directory skeleton and package manifest.
 ///
 /// This function does not acquire or install packages. Use [`install_rootfs`]
@@ -283,6 +300,13 @@ pub fn execute_bootstrap(cfg: &BootstrapConfig) -> Result<BootstrapReport, Boots
 /// which runs the host package tools directly. Package archive authentication
 /// remains enabled by the package manager's default configuration.
 pub fn install_rootfs(cfg: &BootstrapConfig) -> Result<BootstrapReport, BootstrapError> {
+    install_rootfs_with_runner(cfg, &SystemProcessRunner)
+}
+
+fn install_rootfs_with_runner(
+    cfg: &BootstrapConfig,
+    runner: &dyn ProcessRunner,
+) -> Result<BootstrapReport, BootstrapError> {
     cfg.validate()?;
     if cfg.dry_run {
         return execute_bootstrap(cfg);
@@ -292,8 +316,8 @@ pub fn install_rootfs(cfg: &BootstrapConfig) -> Result<BootstrapReport, Bootstra
             "only --mode=auto is currently supported for installation".into(),
         ));
     }
-    require_root()?;
-    require_native_arch(&cfg.arch)?;
+    require_root(runner)?;
+    require_native_arch(runner, &cfg.arch)?;
 
     let target = prepare_install_target(&cfg.target)?;
     let packages = cfg.resolved_packages();
@@ -366,7 +390,14 @@ pub fn install_rootfs(cfg: &BootstrapConfig) -> Result<BootstrapReport, Bootstra
 
     let mut update_args = vec!["update".to_string()];
     append_apt_options(&mut update_args, &apt_options);
-    run_logged("apt-get", &update_args, &log)?;
+    runner.run_logged(
+        "apt-get",
+        &update_args
+            .iter()
+            .map(Into::into)
+            .collect::<Vec<OsString>>(),
+        &log,
+    )?;
 
     let mut install_args = vec![
         "install".to_string(),
@@ -377,7 +408,14 @@ pub fn install_rootfs(cfg: &BootstrapConfig) -> Result<BootstrapReport, Bootstra
     append_apt_options(&mut install_args, &apt_options);
     install_args.push("--".into());
     install_args.extend(packages.iter().cloned());
-    run_logged("apt-get", &install_args, &log)?;
+    runner.run_logged(
+        "apt-get",
+        &install_args
+            .iter()
+            .map(Into::into)
+            .collect::<Vec<OsString>>(),
+        &log,
+    )?;
 
     let archive_dir = target.join("var/cache/apt/archives");
     let mut archives = fs::read_dir(&archive_dir)
@@ -394,7 +432,7 @@ pub fn install_rootfs(cfg: &BootstrapConfig) -> Result<BootstrapReport, Bootstra
     }
 
     for archive in &archives {
-        run_logged(
+        runner.run_logged(
             "dpkg-deb",
             &[
                 OsString::from("--extract"),
@@ -404,20 +442,20 @@ pub fn install_rootfs(cfg: &BootstrapConfig) -> Result<BootstrapReport, Bootstra
             &log,
         )?;
     }
-    prepare_chroot_support(&target, &log)?;
+    prepare_chroot_support(runner, &target, &log)?;
 
     let mut unpack_args: Vec<OsString> = vec![
         format!("--root={}", target.display()).into(),
         "--unpack".into(),
     ];
     unpack_args.extend(archives.iter().map(|path| path.as_os_str().to_owned()));
-    run_logged("dpkg", &unpack_args, &log)?;
+    runner.run_logged("dpkg", &unpack_args, &log)?;
     let configure_args = [
         OsString::from(format!("--root={}", target.display())),
         OsString::from("--configure"),
         OsString::from("--pending"),
     ];
-    run_logged("dpkg", &configure_args, &log)?;
+    runner.run_logged("dpkg", &configure_args, &log)?;
     let policy = target.join("usr/sbin/policy-rc.d");
     if fs::read(&policy).ok().as_deref() == Some(b"#!/bin/sh\nexit 101\n") {
         fs::remove_file(policy).map_err(|error| BootstrapError::Io(error.to_string()))?;
@@ -464,12 +502,9 @@ fn valid_mirror(mirror: &str) -> bool {
     }
 }
 
-fn require_root() -> Result<(), BootstrapError> {
-    let output = Command::new("id")
-        .arg("-u")
-        .output()
-        .map_err(|error| BootstrapError::Io(format!("could not check privileges: {error}")))?;
-    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "0" {
+fn require_root(runner: &dyn ProcessRunner) -> Result<(), BootstrapError> {
+    let output = runner.output("id", &[OsString::from("-u")])?;
+    if !output.success || String::from_utf8_lossy(&output.stdout).trim() != "0" {
         return Err(BootstrapError::InvalidOption(
             "installation requires root privileges; use --dry-run to plan without them".into(),
         ));
@@ -477,14 +512,9 @@ fn require_root() -> Result<(), BootstrapError> {
     Ok(())
 }
 
-fn require_native_arch(requested: &str) -> Result<(), BootstrapError> {
-    let output = Command::new("dpkg")
-        .arg("--print-architecture")
-        .output()
-        .map_err(|error| {
-            BootstrapError::Io(format!("could not detect host architecture: {error}"))
-        })?;
-    if !output.status.success() {
+fn require_native_arch(runner: &dyn ProcessRunner, requested: &str) -> Result<(), BootstrapError> {
+    let output = runner.output("dpkg", &[OsString::from("--print-architecture")])?;
+    if !output.success {
         return Err(BootstrapError::Io(
             "dpkg could not report the host architecture".into(),
         ));
@@ -540,7 +570,11 @@ fn append_apt_options(args: &mut Vec<String>, options: &[String]) {
     }
 }
 
-fn prepare_chroot_support(target: &Path, log: &Path) -> Result<(), BootstrapError> {
+fn prepare_chroot_support(
+    runner: &dyn ProcessRunner,
+    target: &Path,
+    log: &Path,
+) -> Result<(), BootstrapError> {
     let devices = [
         ("null", "c", "1", "3", "666"),
         ("zero", "c", "1", "5", "666"),
@@ -560,14 +594,14 @@ fn prepare_chroot_support(target: &Path, log: &Path) -> Result<(), BootstrapErro
     ensure_real_directory(&target.join("usr/sbin"))?;
     for (name, kind, major, minor, mode) in devices {
         let path = target.join("dev").join(name);
-        run_logged(
+        runner.run_logged(
             "mknod",
             &[
-                format!("--mode={mode}"),
-                path.display().to_string(),
-                kind.to_string(),
-                major.to_string(),
-                minor.to_string(),
+                format!("--mode={mode}").into(),
+                path.display().to_string().into(),
+                kind.into(),
+                major.into(),
+                minor.into(),
             ],
             log,
         )?;
@@ -648,9 +682,136 @@ where
     Ok(())
 }
 
+impl ProcessRunner for SystemProcessRunner {
+    fn output(&self, program: &str, args: &[OsString]) -> Result<ProcessOutput, BootstrapError> {
+        let output = Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|error| BootstrapError::Io(format!("could not run {program}: {error}")))?;
+        Ok(ProcessOutput {
+            success: output.status.success(),
+            stdout: output.stdout,
+        })
+    }
+
+    fn run_logged(
+        &self,
+        program: &str,
+        args: &[OsString],
+        log_path: &Path,
+    ) -> Result<(), BootstrapError> {
+        run_logged(program, args, log_path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct FakeRunner {
+        commands: RefCell<Vec<(String, Vec<String>)>>,
+    }
+
+    impl ProcessRunner for FakeRunner {
+        fn output(
+            &self,
+            program: &str,
+            args: &[OsString],
+        ) -> Result<ProcessOutput, BootstrapError> {
+            let args = args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            self.commands.borrow_mut().push((program.into(), args));
+            let stdout = if program == "id" {
+                b"0".to_vec()
+            } else {
+                b"amd64".to_vec()
+            };
+            Ok(ProcessOutput {
+                success: true,
+                stdout,
+            })
+        }
+
+        fn run_logged(
+            &self,
+            program: &str,
+            args: &[OsString],
+            log: &Path,
+        ) -> Result<(), BootstrapError> {
+            let rendered = args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            self.commands
+                .borrow_mut()
+                .push((program.into(), rendered.clone()));
+            if program == "apt-get" && rendered.first().is_some_and(|arg| arg == "install") {
+                let archive_dir = rendered
+                    .iter()
+                    .find_map(|arg| arg.strip_prefix("Dir::Cache::archives="));
+                fs::write(
+                    Path::new(archive_dir.expect("archive dir option")).join("demo_1_amd64.deb"),
+                    b"fake deb",
+                )
+                .map_err(|error| BootstrapError::Io(error.to_string()))?;
+            }
+            if program == "dpkg-deb" {
+                fs::create_dir_all(Path::new(&rendered[2]).join("usr/bin"))
+                    .map_err(|error| BootstrapError::Io(error.to_string()))?;
+            }
+            if program == "mknod" {
+                fs::write(&rendered[1], b"fake device")
+                    .map_err(|error| BootstrapError::Io(error.to_string()))?;
+            }
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log)
+                .and_then(|mut file| {
+                    writeln!(file, "$ {program} {}\n[exit: 0]", rendered.join(" "))
+                })
+                .map_err(|error| BootstrapError::Io(error.to_string()))?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn install_path_runs_isolated_package_sequence_with_fake_tools() {
+        let dir = std::env::temp_dir().join(format!("mmdeb-install-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let runner = FakeRunner::default();
+        let mut cfg = sample_config(dir.clone());
+        cfg.mode = IsolationMode::Auto;
+        cfg.dry_run = false;
+
+        let report = install_rootfs_with_runner(&cfg, &runner).expect("fake install succeeds");
+
+        let commands = runner.commands.borrow();
+        assert_eq!(commands[0], ("id".into(), vec!["-u".into()]));
+        assert_eq!(
+            commands[1],
+            ("dpkg".into(), vec!["--print-architecture".into()])
+        );
+        assert!(commands.iter().any(|(program, args)| program == "apt-get"
+            && args.first().is_some_and(|arg| arg == "update")));
+        assert!(commands.iter().any(|(program, args)| program == "apt-get"
+            && args.first().is_some_and(|arg| arg == "install")
+            && args.contains(&"--download-only".into())));
+        assert!(commands.iter().any(
+            |(program, args)| program == "dpkg" && args.iter().any(|arg| arg == "--configure")
+        ));
+        assert!(!dir.join("var/lib/dpkg/status.plan").exists());
+        assert!(dir.join("etc/apt/sources.list").is_file());
+        assert!(dir.join("var/log/apt/sigmaos-bootstrap.log").is_file());
+        assert!(!dir.join("usr/sbin/policy-rc.d").exists());
+        assert!(!report.dry_run);
+        drop(commands);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn sample_config(target: PathBuf) -> BootstrapConfig {
         BootstrapConfig {

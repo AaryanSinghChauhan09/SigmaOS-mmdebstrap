@@ -41,6 +41,8 @@ The component declares dependencies on [SigmaOS-apt](https://github.com/AaryanSi
 
 The crate forbids unsafe Rust and uses GPL-3.0-or-later. Preserve fail-fast validation, restrict writes to a newly created target, and keep dry-run side-effect free. Before extending package acquisition or extraction, maintain archive integrity checks, target confinement, interruption recovery, and deterministic integration evidence.
 
+The automated test suite includes a fake-runner install-path test. It verifies the privilege and native-architecture gates, isolated APT command options, archive extraction, dpkg unpack/configure ordering, log creation, and cleanup of the temporary service policy. This exercises command orchestration without contacting a mirror; it does not validate real package scripts, signed repository metadata, or a bootable result.
+
 ## Next milestone
 
 Add isolated end-to-end verification using local signed package fixtures, recover safely after interrupted installs, and support cross-architecture targets with an explicit execution strategy before claiming ready-to-use status.
