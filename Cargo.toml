@@ -1,0 +1,8 @@
+[package]
+name = "sigmaos-mmdebstrap"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Multi-mirror Debian-compatible rootfs and chroot bootstrapper for SigmaOS"
+
+[dependencies]
