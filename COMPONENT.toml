@@ -5,7 +5,7 @@ version = "0.1.0"
 format = "source"
 id = "sigmaos-mmdebstrap"
 license = "GPL-3.0-or-later"
-description = "Multi-mirror Debian-compatible rootfs and chroot bootstrapper with unshare/chrootless modes"
+description = "Prototype for planning Debian-compatible root filesystems and staging package source configuration"
 
 [component.metadata]
 category = "sigmaos"
@@ -17,6 +17,6 @@ provides = ["mmdebstrap", "debian-chroot-bootstrap"]
 depends_on = ["SigmaOS-apt", "SigmaOS-dpkg"]
 
 [maturity]
-status = "Implemented"
-test_evidence = "Unit tested (AAA + failure-path)"
-next_milestone = "Integrate with SigmaOS-ISO rootfs staging"
+status = "Planned"
+test_evidence = "Inline tests cover option validation, package selection, source-list rendering, and staging; package acquisition and installation are not implemented"
+next_milestone = "Acquire and verify packages, extract them into the target rootfs, and configure the base system"

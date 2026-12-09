@@ -5,11 +5,11 @@
 ## 1. Current Working Status
 
 - **Description:** Multi-mirror Debian-compatible rootfs and chroot bootstrapper with unshare/chrootless modes
-- **Working State:** **Implemented & Tested**
+- **Working State:** **Prototype; rootfs package acquisition and installation are not implemented**
 - **Component Metadata:** Name `mmdebstrap` · Version `0.1.0` · Kind `package_manager` · Category `sigmaos`
-- **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
-- **Test Evidence:** Unit tested (AAA + failure-path)
-- **Next Milestone:** Integrate with SigmaOS-ISO rootfs staging
+- **Declared Maturity:** `Planned` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
+- **Test Evidence:** Inline tests cover option validation, package selection, source-list rendering, and directory staging. No end-to-end package installation exists.
+- **Next Milestone:** Acquire and verify package archives, extract packages into the target rootfs, and configure the base system.
 - **Primary Language & Build:** `Rust` (`Cargo.toml`)
 - **Codebase Footprint:** 3 source file(s), 486 non-empty LOC, 0 dedicated test file(s), Unit/Inline Tests: Yes
 - **Rust Safety Guard:** Yes (`#![forbid(unsafe_code)]` present)
@@ -21,7 +21,7 @@
 - **Provides:** `mmdebstrap`, `debian-chroot-bootstrap`
 - **Consolidation / Suite Status:** Standalone (not part of a consolidated suite in `CONSOLIDATION.toml`)
 - **Fleet Control Plane (`SigmaOS`):** `tools-sigmaos.sh` Present · `AGENTS.md` Present · `COMPONENTS.toml` Not Registered
-- **GitHub Wiki Staging (`wiki/`):** Missing
+- **GitHub Wiki Staging (`wiki/`):** Present
 - **Reverse Dependents (0):** None
 - **Declared Dependencies (2, 0 unresolved):**
 - `SigmaOS-apt` -> Resolved to sibling `SigmaOS-apt` (Maturity: `Stable`, LOC: 1216)
