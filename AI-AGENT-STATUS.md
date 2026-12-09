@@ -7,11 +7,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## Current working status
 
 - **Component:** SigmaOS-mmdebstrap
-- **Description:** Prototype for planning Debian-compatible root filesystems and staging package source configuration
-- **Implementation:** Rust crate — 2 source file(s), ~443 LOC
-- **Language:** rust · **Maturity:** Planned
-- **Tests:** no `tests/` dir · **CI workflows:** 0
-- **Last commit:** docs: clarify rootfs bootstrap prototype scope (2026-12-09)
+- **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
+- **Implementation:** Rust crate — 2 source file(s), ~912 LOC
+- **Language:** rust · **Maturity:** In Progress
+- **Tests:** no `tests/` dir · **CI workflows:** 1
+- **Last commit:** feat: bootstrap a native package rootfs (2026-12-09)
 - **Working tree:** clean
 
 ## Connection status
