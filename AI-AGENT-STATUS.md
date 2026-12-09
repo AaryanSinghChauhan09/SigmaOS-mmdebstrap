@@ -7,21 +7,21 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## Current working status
 
 - **Component:** SigmaOS-mmdebstrap
-- **Description:** (no description)
-- **Implementation:** No source files detected (meta/docs only)
-- **Language:** shell · **Maturity:** unknown
+- **Description:** Prototype for planning Debian-compatible root filesystems and staging package source configuration
+- **Implementation:** Rust crate — 2 source file(s), ~443 LOC
+- **Language:** rust · **Maturity:** Planned
 - **Tests:** no `tests/` dir · **CI workflows:** 0
-- **Last commit:** Refresh AI-AGENT-STATUS.md (2026-12-09)
-- **Working tree:** 1947 uncommitted change(s)
+- **Last commit:** docs: clarify rootfs bootstrap prototype scope (2026-12-09)
+- **Working tree:** clean
 
 ## Connection status
 
-- **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-changelog.git
+- **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-mmdebstrap.git
 - **Unpushed commits:** 0
-- **Registry:** NOT in COMPONENTS.toml
-- **Interconnect:** **MISSING** `tools-sigmaos.sh`
-- **Provides:** —
-- **Depends on:** —
+- **Registry:** declared in COMPONENTS.toml
+- **Interconnect:** `tools-sigmaos.sh` present
+- **Provides:** mmdebstrap, debian-chroot-bootstrap
+- **Depends on:** SigmaOS-apt, SigmaOS-dpkg
 
 ## AI agent rules for future development
 
