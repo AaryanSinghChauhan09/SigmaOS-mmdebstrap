@@ -2,42 +2,45 @@
 
 ## Purpose
 
-This component is planned as the SigmaOS root-filesystem bootstrapper for Debian-compatible package sources. Its current implementation is a configuration planner and filesystem staging prototype; it does not yet create an installed root filesystem.
+This component builds a Debian-compatible root filesystem by acquiring and installing a selected base package set. The implementation is in progress and has not yet passed an end-to-end installation run.
 
 ## Current behavior
 
-The library validates a suite name, architecture, mirror schemes, package variant, and target path. It derives a sorted package plan from the selected variant plus include and exclude lists, and renders one package source line per configured mirror.
+The library validates a suite name, architecture, mirror schemes, package source components, package names, and target path. It derives a sorted package plan from the selected variant plus include and exclude lists, and renders one package source line per configured mirror.
 
-With `dry_run` enabled, `execute_bootstrap` returns the package plan and expected directory count without creating the target. With `dry_run` disabled, it creates five target directories, writes `etc/apt/sources.list`, and writes package names to `var/lib/dpkg/status.plan`.
+`execute_bootstrap` remains the side-effect-light planner and staging API. The CLI calls `install_rootfs`: it requires root, a native-architecture target, and a target path that does not already exist. It creates the target, writes `etc/apt/sources.list`, runs `apt-get update`, downloads the package dependency closure with repository signature verification enabled, then uses `dpkg` to unpack and configure the downloaded packages. Apt output is logged to `var/log/apt/sigmaos-bootstrap.log` inside the target.
 
-The CLI currently accepts a suite, target, and one or more mirrors. It fixes the architecture to `amd64`, uses the `main` source component, and exposes variant, mode, and dry-run options.
+The CLI accepts a suite, target, and one or more mirrors. It defaults to `amd64` and the `main` source component; `--arch`, `--component`, `--include`, and `--exclude` override these values. `--dry-run` does not require root or make changes. Install mode currently supports only `--mode=auto`; other modes fail explicitly.
 
 ## Architecture
 
 - `Variant` selects the initial package set.
-- `IsolationMode` parses the requested execution mode. The mode is not yet used to isolate commands.
+- `IsolationMode` parses the requested execution mode. Installation currently accepts only `Auto` and requires root; namespace and fakeroot execution are future work.
 - `BootstrapConfig` validates inputs and derives package and source-list data.
 - `execute_bootstrap` performs dry-run reporting or writes the staging skeleton and plan.
+- `install_rootfs` uses apt-get and dpkg to acquire, unpack, and configure the selected package closure.
 - `BootstrapReport` returns the selected packages, directory count, and dry-run state.
 
 ## Safety and limits
 
-- Empty targets, `/`, parent traversal, unsupported mirror schemes, and invalid suite or architecture strings are rejected.
+- Empty targets, `/`, parent traversal, existing target paths, symbolic-link targets, unsupported mirror schemes, unsafe package names, and invalid suite or architecture strings are rejected.
 - Dry-run does not create the target directory.
-- A non-dry run writes only the staging files described above; it does not acquire, authenticate, unpack, or configure packages.
-- Symbolic-link target confinement and transaction rollback are not implemented.
-- Isolation modes are accepted but not enforced.
+- Non-dry runs require root and do not accept a target architecture different from the host.
+- APT's default package signature verification remains enabled; insecure sources are not enabled by the component. Host APT source, preference, auth, and package-state files are isolated from the bootstrap transaction; host trust keyrings remain the verification roots.
+- Package service starts are blocked during configuration. The target has minimal `/dev` device nodes, but its `/proc` and `/sys` directories are not mounted.
+- Packages whose configuration requires live procfs or sysfs may fail; the bootstrapper does not mount host kernel filesystems into the target.
+- A failed installation can leave a partial target. Automatic transaction rollback and boot validation are not implemented.
 
-Do not use the current prototype as an installer or as evidence of a bootable system.
+Do not treat successful package configuration as proof that the resulting root filesystem boots; boot validation is still open.
 
 ## Integration
 
-The component declares dependencies on [SigmaOS-apt](https://github.com/AaryanSinghChauhan09/SigmaOS-apt) and [SigmaOS-dpkg](https://github.com/AaryanSinghChauhan09/SigmaOS-dpkg). These are intended integration boundaries; the current code does not invoke either component.
+The component declares dependencies on [SigmaOS-apt](https://github.com/AaryanSinghChauhan09/SigmaOS-apt) and [SigmaOS-dpkg](https://github.com/AaryanSinghChauhan09/SigmaOS-dpkg). It currently invokes the host apt-get and dpkg tools directly; integration with these SigmaOS components remains future work.
 
 ## Development
 
-The crate forbids unsafe Rust and uses GPL-3.0-or-later. Preserve fail-fast validation and keep dry-run side-effect free. Before changing package acquisition or extraction, define archive integrity checks, target confinement, interruption recovery, and deterministic integration evidence.
+The crate forbids unsafe Rust and uses GPL-3.0-or-later. Preserve fail-fast validation, restrict writes to a newly created target, and keep dry-run side-effect free. Before extending package acquisition or extraction, maintain archive integrity checks, target confinement, interruption recovery, and deterministic integration evidence.
 
 ## Next milestone
 
-Implement package index acquisition and archive verification, extract the selected package closure into the target, initialize package state, and configure the base system. Add integration coverage using isolated local package fixtures before claiming bootstrap support.
+Add isolated end-to-end verification using local signed package fixtures, recover safely after interrupted installs, and support cross-architecture targets with an explicit execution strategy before claiming ready-to-use status.

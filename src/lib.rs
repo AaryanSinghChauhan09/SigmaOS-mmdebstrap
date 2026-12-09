@@ -5,9 +5,12 @@
 #![deny(clippy::all)]
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fmt;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// Supported bootstrap package selection variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,10 +143,27 @@ impl BootstrapConfig {
             ));
         }
         for m in &self.mirrors {
-            if !(m.starts_with("https://") || m.starts_with("http://") || m.starts_with("file://"))
+            if !valid_mirror(m) {
+                return Err(BootstrapError::InvalidOption(format!(
+                    "mirror '{m}' must use https:// or file:// without credentials or query parameters"
+                )));
+            }
+        }
+        for component in &self.components {
+            if component.is_empty()
+                || !component.chars().enumerate().all(|(index, c)| {
+                    c.is_ascii_alphanumeric() || (index > 0 && matches!(c, '+' | '.' | '-'))
+                })
             {
                 return Err(BootstrapError::InvalidOption(format!(
-                    "mirror '{m}' must use https://, http://, or file://"
+                    "invalid package source component '{component}'"
+                )));
+            }
+        }
+        for package in self.include.iter().chain(&self.exclude) {
+            if !valid_package_spec(package.trim()) {
+                return Err(BootstrapError::InvalidOption(format!(
+                    "invalid package name '{package}'"
                 )));
             }
         }
@@ -209,7 +229,10 @@ pub struct BootstrapReport {
     pub dry_run: bool,
 }
 
-/// Stage the rootfs directory skeleton, `sources.list`, and package manifest.
+/// Plan or stage the rootfs directory skeleton and package manifest.
+///
+/// This function does not acquire or install packages. Use [`install_rootfs`]
+/// for a real bootstrap operation.
 pub fn execute_bootstrap(cfg: &BootstrapConfig) -> Result<BootstrapReport, BootstrapError> {
     cfg.validate()?;
     let packages = cfg.resolved_packages();
@@ -228,17 +251,21 @@ pub fn execute_bootstrap(cfg: &BootstrapConfig) -> Result<BootstrapReport, Boots
         });
     }
 
+    let target = prepare_install_target(&cfg.target)?;
+    fs::create_dir(&target).map_err(|error| {
+        BootstrapError::UnsafePath(format!("could not create fresh target directory: {error}"))
+    })?;
     for rel in &skeleton {
-        let dir = cfg.target.join(rel);
+        let dir = target.join(rel);
         fs::create_dir_all(&dir).map_err(|e| BootstrapError::Io(e.to_string()))?;
     }
     fs::write(
-        cfg.target.join("etc/apt/sources.list"),
+        target.join("etc/apt/sources.list"),
         cfg.render_sources_list(),
     )
     .map_err(|e| BootstrapError::Io(e.to_string()))?;
     fs::write(
-        cfg.target.join("var/lib/dpkg/status.plan"),
+        target.join("var/lib/dpkg/status.plan"),
         format!("{}\n", packages.join("\n")),
     )
     .map_err(|e| BootstrapError::Io(e.to_string()))?;
@@ -248,6 +275,377 @@ pub fn execute_bootstrap(cfg: &BootstrapConfig) -> Result<BootstrapReport, Boots
         staged_dirs: skeleton.len(),
         dry_run: false,
     })
+}
+
+/// Acquire, unpack, and configure the resolved package set in a new target.
+///
+/// This currently requires root privileges and supports only `Auto` mode,
+/// which runs the host package tools directly. Package archive authentication
+/// remains enabled by the package manager's default configuration.
+pub fn install_rootfs(cfg: &BootstrapConfig) -> Result<BootstrapReport, BootstrapError> {
+    cfg.validate()?;
+    if cfg.dry_run {
+        return execute_bootstrap(cfg);
+    }
+    if cfg.mode != IsolationMode::Auto {
+        return Err(BootstrapError::InvalidOption(
+            "only --mode=auto is currently supported for installation".into(),
+        ));
+    }
+    require_root()?;
+    require_native_arch(&cfg.arch)?;
+
+    let target = prepare_install_target(&cfg.target)?;
+    let packages = cfg.resolved_packages();
+    let skeleton = [
+        "etc/apt",
+        "var/lib/apt/lists/partial",
+        "var/lib/dpkg/alternatives",
+        "var/lib/dpkg/info",
+        "var/lib/dpkg/parts",
+        "var/lib/dpkg/triggers",
+        "var/lib/dpkg/updates",
+        "var/cache/apt/archives/partial",
+        "var/log/apt",
+        "usr/bin",
+        "usr/lib",
+    ];
+    fs::create_dir(&target).map_err(|error| {
+        BootstrapError::UnsafePath(format!("could not create fresh target directory: {error}"))
+    })?;
+    for relative in skeleton {
+        fs::create_dir_all(target.join(relative))
+            .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    }
+    let sources = target.join("etc/apt/sources.list");
+    fs::write(&sources, cfg.render_sources_list())
+        .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    let status = target.join("var/lib/dpkg/status");
+    if !status.exists() {
+        fs::write(&status, "").map_err(|error| BootstrapError::Io(error.to_string()))?;
+    }
+    let extended_states = target.join("var/lib/apt/extended_states");
+    if !extended_states.exists() {
+        fs::write(&extended_states, "").map_err(|error| BootstrapError::Io(error.to_string()))?;
+    }
+
+    let log = target.join("var/log/apt/sigmaos-bootstrap.log");
+    let apt_options = vec![
+        "Dir::Etc::main=/dev/null".to_string(),
+        "Dir::Etc::parts=-".to_string(),
+        format!("Dir::Etc::sourcelist={}", sources.display()),
+        "Dir::Etc::sourceparts=-".to_string(),
+        "Dir::Etc::preferences=/dev/null".to_string(),
+        "Dir::Etc::preferencesparts=-".to_string(),
+        "Dir::Etc::netrc=/dev/null".to_string(),
+        "Dir::Etc::netrcparts=-".to_string(),
+        format!("Dir::State::status={}", status.display()),
+        format!("Dir::State::extended_states={}", extended_states.display()),
+        format!(
+            "Dir::State::lists={}",
+            target.join("var/lib/apt/lists").display()
+        ),
+        format!(
+            "Dir::Cache::archives={}",
+            target.join("var/cache/apt/archives").display()
+        ),
+        format!(
+            "Dir::Cache::pkgcache={}",
+            target.join("var/cache/apt/pkgcache.bin").display()
+        ),
+        format!(
+            "Dir::Cache::srcpkgcache={}",
+            target.join("var/cache/apt/srcpkgcache.bin").display()
+        ),
+        format!("Dir::Log={}", target.join("var/log/apt").display()),
+        format!("APT::Architecture={}", cfg.arch),
+        "APT::Install-Recommends=false".into(),
+        "APT::Install-Suggests=false".into(),
+        "Acquire::Languages=none".into(),
+    ];
+
+    let mut update_args = vec!["update".to_string()];
+    append_apt_options(&mut update_args, &apt_options);
+    run_logged("apt-get", &update_args, &log)?;
+
+    let mut install_args = vec![
+        "install".to_string(),
+        "--download-only".to_string(),
+        "--yes".to_string(),
+        "--no-install-recommends".to_string(),
+    ];
+    append_apt_options(&mut install_args, &apt_options);
+    install_args.push("--".into());
+    install_args.extend(packages.iter().cloned());
+    run_logged("apt-get", &install_args, &log)?;
+
+    let archive_dir = target.join("var/cache/apt/archives");
+    let mut archives = fs::read_dir(&archive_dir)
+        .map_err(|error| BootstrapError::Io(error.to_string()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "deb"))
+        .collect::<Vec<_>>();
+    archives.sort();
+    if archives.is_empty() {
+        return Err(BootstrapError::Io(
+            "package manager returned no package archives".into(),
+        ));
+    }
+
+    for archive in &archives {
+        run_logged(
+            "dpkg-deb",
+            &[
+                OsString::from("--extract"),
+                archive.as_os_str().to_owned(),
+                target.as_os_str().to_owned(),
+            ],
+            &log,
+        )?;
+    }
+    prepare_chroot_support(&target, &log)?;
+
+    let mut unpack_args: Vec<OsString> = vec![
+        format!("--root={}", target.display()).into(),
+        "--unpack".into(),
+    ];
+    unpack_args.extend(archives.iter().map(|path| path.as_os_str().to_owned()));
+    run_logged("dpkg", &unpack_args, &log)?;
+    let configure_args = [
+        OsString::from(format!("--root={}", target.display())),
+        OsString::from("--configure"),
+        OsString::from("--pending"),
+    ];
+    run_logged("dpkg", &configure_args, &log)?;
+    let policy = target.join("usr/sbin/policy-rc.d");
+    if fs::read(&policy).ok().as_deref() == Some(b"#!/bin/sh\nexit 101\n") {
+        fs::remove_file(policy).map_err(|error| BootstrapError::Io(error.to_string()))?;
+    }
+
+    Ok(BootstrapReport {
+        packages,
+        staged_dirs: skeleton.len(),
+        dry_run: false,
+    })
+}
+
+fn valid_package_spec(package: &str) -> bool {
+    let mut parts = package.split(':');
+    let name = parts.next().unwrap_or_default();
+    let valid_name = !name.is_empty()
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"+.-".contains(&byte)
+        });
+    let valid_arch = parts.next().is_none_or(|arch| {
+        !arch.is_empty()
+            && arch.as_bytes()[0].is_ascii_alphanumeric()
+            && arch.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-".contains(&byte)
+            })
+    });
+    valid_name && valid_arch && package.matches(':').count() <= 1
+}
+
+fn valid_mirror(mirror: &str) -> bool {
+    if mirror.chars().any(char::is_whitespace)
+        || ["@", "?", "#"].iter().any(|part| mirror.contains(part))
+    {
+        return false;
+    }
+    if let Some(rest) = mirror.strip_prefix("https://") {
+        let authority = rest.split('/').next().unwrap_or_default();
+        !authority.is_empty() && !authority.bytes().any(|byte| byte.is_ascii_control())
+    } else if let Some(path) = mirror.strip_prefix("file://") {
+        path.starts_with('/') && !path.bytes().any(|byte| byte.is_ascii_control())
+    } else {
+        false
+    }
+}
+
+fn require_root() -> Result<(), BootstrapError> {
+    let output = Command::new("id")
+        .arg("-u")
+        .output()
+        .map_err(|error| BootstrapError::Io(format!("could not check privileges: {error}")))?;
+    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "0" {
+        return Err(BootstrapError::InvalidOption(
+            "installation requires root privileges; use --dry-run to plan without them".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn require_native_arch(requested: &str) -> Result<(), BootstrapError> {
+    let output = Command::new("dpkg")
+        .arg("--print-architecture")
+        .output()
+        .map_err(|error| {
+            BootstrapError::Io(format!("could not detect host architecture: {error}"))
+        })?;
+    if !output.status.success() {
+        return Err(BootstrapError::Io(
+            "dpkg could not report the host architecture".into(),
+        ));
+    }
+    let native = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if requested != native {
+        return Err(BootstrapError::InvalidOption(format!(
+            "target architecture '{requested}' differs from host architecture '{native}'; cross-architecture configuration is not supported yet"
+        )));
+    }
+    Ok(())
+}
+
+fn prepare_install_target(target: &Path) -> Result<PathBuf, BootstrapError> {
+    if target.as_os_str().is_empty() || target == Path::new("/") {
+        return Err(BootstrapError::UnsafePath(
+            "refusing empty or root '/' target".into(),
+        ));
+    }
+    let parent = target
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = parent.canonicalize().map_err(|error| {
+        BootstrapError::UnsafePath(format!("target parent must exist: {error}"))
+    })?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| BootstrapError::UnsafePath("target must name a directory".into()))?;
+    let canonical_target = parent.join(name);
+    if canonical_target == Path::new("/") {
+        return Err(BootstrapError::UnsafePath(
+            "refusing root '/' target".into(),
+        ));
+    }
+
+    match fs::symlink_metadata(&canonical_target) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(BootstrapError::UnsafePath(
+            "target must not be a symbolic link".into(),
+        )),
+        Ok(_) => Err(BootstrapError::UnsafePath(
+            "target already exists; choose a new path to avoid overwriting user data".into(),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(canonical_target),
+        Err(error) => Err(BootstrapError::Io(error.to_string())),
+    }
+}
+
+fn append_apt_options(args: &mut Vec<String>, options: &[String]) {
+    for option in options {
+        args.push("-o".into());
+        args.push(option.clone());
+    }
+}
+
+fn prepare_chroot_support(target: &Path, log: &Path) -> Result<(), BootstrapError> {
+    let devices = [
+        ("null", "c", "1", "3", "666"),
+        ("zero", "c", "1", "5", "666"),
+        ("full", "c", "1", "7", "666"),
+        ("random", "c", "1", "8", "666"),
+        ("urandom", "c", "1", "9", "666"),
+        ("tty", "c", "5", "0", "666"),
+        ("console", "c", "5", "1", "600"),
+    ];
+    ensure_real_directory(&target.join("dev"))?;
+    ensure_real_directory(&target.join("dev/pts"))?;
+    ensure_real_directory(&target.join("dev/shm"))?;
+    ensure_real_directory(&target.join("proc"))?;
+    ensure_real_directory(&target.join("sys"))?;
+    ensure_real_directory(&target.join("run"))?;
+    ensure_real_directory(&target.join("usr"))?;
+    ensure_real_directory(&target.join("usr/sbin"))?;
+    for (name, kind, major, minor, mode) in devices {
+        let path = target.join("dev").join(name);
+        run_logged(
+            "mknod",
+            &[
+                format!("--mode={mode}"),
+                path.display().to_string(),
+                kind.to_string(),
+                major.to_string(),
+                minor.to_string(),
+            ],
+            log,
+        )?;
+    }
+    let policy = target.join("usr/sbin/policy-rc.d");
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&policy)
+        .and_then(|mut file| file.write_all(b"#!/bin/sh\nexit 101\n"))
+        .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&policy, fs::Permissions::from_mode(0o755))
+            .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    }
+    Ok(())
+}
+
+fn ensure_real_directory(path: &Path) -> Result<(), BootstrapError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(BootstrapError::UnsafePath(
+            format!("refusing symbolic-link directory {}", path.display()),
+        )),
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(BootstrapError::UnsafePath(format!(
+            "expected a directory at {}",
+            path.display()
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::create_dir(path)
+            .map_err(|create_error| BootstrapError::Io(create_error.to_string())),
+        Err(error) => Err(BootstrapError::Io(error.to_string())),
+    }
+}
+
+fn run_logged<I>(program: &str, args: &[I], log_path: &Path) -> Result<(), BootstrapError>
+where
+    I: AsRef<std::ffi::OsStr>,
+{
+    let mut log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    let rendered_args = args
+        .iter()
+        .map(|argument| argument.as_ref().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ");
+    writeln!(log, "$ {program} {rendered_args}")
+        .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    let stdout = log
+        .try_clone()
+        .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    let stderr = log
+        .try_clone()
+        .map_err(|error| BootstrapError::Io(error.to_string()))?;
+    let mut command = Command::new(program);
+    command
+        .args(args.iter().map(AsRef::as_ref))
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr));
+    if program == "apt-get" {
+        command.env("APT_CONFIG", "/dev/null");
+    }
+    let status = command
+        .status()
+        .map_err(|error| BootstrapError::Io(format!("could not start {program}: {error}")))?;
+    writeln!(log, "[exit: {status}]").map_err(|error| BootstrapError::Io(error.to_string()))?;
+    if !status.success() {
+        return Err(BootstrapError::Io(format!(
+            "{program} failed with {}; see {}",
+            status,
+            log_path.display()
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -361,5 +759,57 @@ mod tests {
             IsolationMode::parse("root"),
             Err(BootstrapError::InvalidOption(_))
         ));
+    }
+
+    #[test]
+    fn validates_package_specs_without_accepting_options_or_shell_syntax() {
+        assert!(valid_package_spec("curl"));
+        assert!(valid_package_spec("libc6:amd64"));
+        assert!(valid_package_spec("lib+example.1-2"));
+        assert!(!valid_package_spec(""));
+        assert!(!valid_package_spec("-oAPT::Get::AllowUnauthenticated=true"));
+        assert!(!valid_package_spec("package;touch /tmp/unsafe"));
+        assert!(!valid_package_spec("Package"));
+        assert!(!valid_package_spec("package:"));
+    }
+
+    #[test]
+    fn accepts_only_https_or_local_mirrors_without_credentials() {
+        assert!(valid_mirror("https://packages.example/repository"));
+        assert!(valid_mirror("file:///srv/packages"));
+        assert!(!valid_mirror("http://packages.example/repository"));
+        assert!(!valid_mirror("https:///repository"));
+        assert!(!valid_mirror(
+            "https://user:password@packages.example/repository"
+        ));
+        assert!(!valid_mirror(
+            "https://packages.example/repository?token=secret"
+        ));
+        assert!(!valid_mirror(
+            "https://packages.example/repository\nmalicious"
+        ));
+    }
+
+    #[test]
+    fn install_target_must_not_exist() {
+        let parent = std::env::temp_dir().join(format!(
+            "mmdeb-target-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let _ = fs::remove_dir_all(&parent);
+        fs::create_dir_all(&parent).expect("create test parent");
+        let target = parent.join("existing");
+        fs::create_dir(&target).expect("create existing target");
+        fs::write(target.join("keep"), "user data").expect("write sentinel");
+
+        let result = prepare_install_target(&target);
+
+        assert!(matches!(result, Err(BootstrapError::UnsafePath(_))));
+        assert_eq!(
+            fs::read_to_string(target.join("keep")).expect("read sentinel"),
+            "user data"
+        );
+        fs::remove_dir_all(parent).expect("remove test parent");
     }
 }

@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![forbid(unsafe_code)]
 
-use sigmaos_mmdebstrap::{execute_bootstrap, BootstrapConfig, IsolationMode, Variant};
+use sigmaos_mmdebstrap::{install_rootfs, BootstrapConfig, IsolationMode, Variant};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
-        eprintln!("usage: sigmaos-mmdebstrap [--dry-run] [--variant=minbase] [--mode=unshare] <suite> <target> <mirror>");
+        eprintln!("usage: sigmaos-mmdebstrap [--dry-run] [--variant=minbase] [--arch=amd64] [--component=main] [--include=pkg,...] [--exclude=pkg,...] [--mode=auto] <suite> <target> <mirror> [mirror ...]");
         return ExitCode::from(2);
     }
 
     let mut dry_run = false;
     let mut variant = Variant::Minbase;
     let mut mode = IsolationMode::Auto;
+    let mut arch = "amd64".to_string();
+    let mut components = vec!["main".to_string()];
+    let mut include = Vec::new();
+    let mut exclude = Vec::new();
     let mut pos: Vec<String> = Vec::new();
 
     for a in &args {
@@ -36,6 +40,14 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             }
+        } else if let Some(value) = a.strip_prefix("--arch=") {
+            arch = value.to_string();
+        } else if let Some(value) = a.strip_prefix("--component=") {
+            components = value.split(',').map(str::to_string).collect();
+        } else if let Some(value) = a.strip_prefix("--include=") {
+            include.extend(value.split(',').map(str::to_string));
+        } else if let Some(value) = a.strip_prefix("--exclude=") {
+            exclude.extend(value.split(',').map(str::to_string));
         } else {
             pos.push(a.clone());
         }
@@ -50,24 +62,31 @@ fn main() -> ExitCode {
         suite: pos[0].clone(),
         target: PathBuf::from(&pos[1]),
         mirrors: pos[2..].to_vec(),
-        arch: "amd64".into(),
-        components: vec!["main".into()],
+        arch,
+        components,
         variant,
         mode,
-        include: Vec::new(),
-        exclude: Vec::new(),
+        include,
+        exclude,
         dry_run,
     };
 
-    match execute_bootstrap(&cfg) {
+    match install_rootfs(&cfg) {
         Ok(rep) => {
-            println!(
-                "mmdebstrap: {} ({} packages, {} dirs, dry_run={})",
-                cfg.suite,
-                rep.packages.len(),
-                rep.staged_dirs,
-                rep.dry_run
-            );
+            if rep.dry_run {
+                println!(
+                    "bootstrap plan: {} ({} requested packages, {} directories)",
+                    cfg.suite,
+                    rep.packages.len(),
+                    rep.staged_dirs
+                );
+            } else {
+                println!(
+                    "bootstrap complete: {} ({} requested packages; see target log for package-manager details)",
+                    cfg.suite,
+                    rep.packages.len()
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

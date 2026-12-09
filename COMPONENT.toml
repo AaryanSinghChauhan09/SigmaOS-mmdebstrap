@@ -5,7 +5,7 @@ version = "0.1.0"
 format = "source"
 id = "sigmaos-mmdebstrap"
 license = "GPL-3.0-or-later"
-description = "Prototype for planning Debian-compatible root filesystems and staging package source configuration"
+description = "Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set"
 
 [component.metadata]
 category = "sigmaos"
@@ -17,6 +17,6 @@ provides = ["mmdebstrap", "debian-chroot-bootstrap"]
 depends_on = ["SigmaOS-apt", "SigmaOS-dpkg"]
 
 [maturity]
-status = "Planned"
-test_evidence = "Inline tests cover option validation, package selection, source-list rendering, and staging; package acquisition and installation are not implemented"
-next_milestone = "Acquire and verify packages, extract them into the target rootfs, and configure the base system"
+status = "In Progress"
+test_evidence = "cargo build, 9 unit tests, fmt, and clippy pass; end-to-end package acquisition and installation have not been exercised"
+next_milestone = "Add isolated end-to-end verification, rollback for interrupted installs, and cross-architecture support"

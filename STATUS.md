@@ -1,26 +1,26 @@
 # SigmaOS-mmdebstrap — Status, Connections & AI Agent Development Rules
 
-> **Last Inspected:** 2026-12-08 | **Component ID:** `sigmaos-mmdebstrap` | **License:** `GPL-3.0-or-later`
+> **Last Inspected:** 2026-12-09 | **Component ID:** `sigmaos-mmdebstrap` | **License:** `GPL-3.0-or-later`
 
 ## 1. Current Working Status
 
-- **Description:** Multi-mirror Debian-compatible rootfs and chroot bootstrapper with unshare/chrootless modes
-- **Working State:** **Prototype; rootfs package acquisition and installation are not implemented**
+- **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
+- **Working State:** **In progress; native-architecture package acquisition, unpacking, and configuration are implemented**
 - **Component Metadata:** Name `mmdebstrap` · Version `0.1.0` · Kind `package_manager` · Category `sigmaos`
-- **Declared Maturity:** `Planned` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
-- **Test Evidence:** Inline tests cover option validation, package selection, source-list rendering, and directory staging. No end-to-end package installation exists.
-- **Next Milestone:** Acquire and verify package archives, extract packages into the target rootfs, and configure the base system.
+- **Declared Maturity:** `In Progress` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
+- **Verification Evidence:** `cargo build --all-targets --all-features`, 9 unit tests, `cargo fmt --check`, and `cargo clippy --all-targets --all-features -- -D warnings` pass. End-to-end package acquisition and installation have not been exercised.
+- **Next Milestone:** Add isolated end-to-end verification, rollback for interrupted installs, and cross-architecture support.
 - **Primary Language & Build:** `Rust` (`Cargo.toml`)
-- **Codebase Footprint:** 3 source file(s), 486 non-empty LOC, 0 dedicated test file(s), Unit/Inline Tests: Yes
+- **Codebase Footprint:** 2 Rust source files, 912 lines, 0 dedicated test files, inline unit tests present
 - **Rust Safety Guard:** Yes (`#![forbid(unsafe_code)]` present)
 - **CI Workflows:** None found in `.github/workflows/`
-- **Git State:** Branch `unknown` · Remote `none` · Last Commit: `no commits` · Dirty Paths: 8
+- **Git State:** See generated [AI agent status](AI-AGENT-STATUS.md) for the current branch, remote, and working-tree snapshot.
 
 ## 2. Connection Status (SigmaOS Fleet Interconnectivity)
 
 - **Provides:** `mmdebstrap`, `debian-chroot-bootstrap`
 - **Consolidation / Suite Status:** Standalone (not part of a consolidated suite in `CONSOLIDATION.toml`)
-- **Fleet Control Plane (`SigmaOS`):** `tools-sigmaos.sh` Present · `AGENTS.md` Present · `COMPONENTS.toml` Not Registered
+- **Fleet Control Plane (`SigmaOS`):** `tools-sigmaos.sh` Present · `AGENTS.md` Present · `COMPONENTS.toml` Registered
 - **GitHub Wiki Staging (`wiki/`):** Present
 - **Reverse Dependents (0):** None
 - **Declared Dependencies (2, 0 unresolved):**
