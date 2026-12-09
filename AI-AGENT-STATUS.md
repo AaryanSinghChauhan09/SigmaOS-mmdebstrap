@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-mmdebstrap
 - **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
-- **Implementation:** Rust crate — 2 source file(s), ~912 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~1073 LOC
 - **Language:** rust · **Maturity:** In Progress
 - **Tests:** no `tests/` dir · **CI workflows:** 1
-- **Last commit:** ci: update checkout action runtime (2026-12-09)
+- **Last commit:** test: exercise rootfs install orchestration (2026-12-09)
 - **Working tree:** clean
 
 ## Connection status
