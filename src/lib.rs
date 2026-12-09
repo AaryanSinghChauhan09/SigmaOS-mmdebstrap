@@ -269,9 +269,8 @@ pub fn execute_bootstrap(cfg: &BootstrapConfig) -> Result<BootstrapReport, Boots
     }
 
     let target = prepare_install_target(&cfg.target)?;
-    fs::create_dir(&target).map_err(|error| {
-        BootstrapError::UnsafePath(format!("could not create fresh target directory: {error}"))
-    })?;
+    let mut guard = InstallRollbackGuard::create_fresh(target)?;
+    let target = guard.path().to_path_buf();
     for rel in &skeleton {
         let dir = target.join(rel);
         fs::create_dir_all(&dir).map_err(|e| BootstrapError::Io(e.to_string()))?;
@@ -287,6 +286,7 @@ pub fn execute_bootstrap(cfg: &BootstrapConfig) -> Result<BootstrapReport, Boots
     )
     .map_err(|e| BootstrapError::Io(e.to_string()))?;
 
+    guard.commit();
     Ok(BootstrapReport {
         packages,
         staged_dirs: skeleton.len(),
@@ -317,7 +317,7 @@ fn install_rootfs_with_runner(
         ));
     }
     require_root(runner)?;
-    require_native_arch(runner, &cfg.arch)?;
+    let cross_emulator = resolve_arch_emulator(runner, &cfg.arch)?;
 
     let target = prepare_install_target(&cfg.target)?;
     let packages = cfg.resolved_packages();
@@ -334,9 +334,8 @@ fn install_rootfs_with_runner(
         "usr/bin",
         "usr/lib",
     ];
-    fs::create_dir(&target).map_err(|error| {
-        BootstrapError::UnsafePath(format!("could not create fresh target directory: {error}"))
-    })?;
+    let mut guard = InstallRollbackGuard::create_fresh(target)?;
+    let target = guard.path().to_path_buf();
     for relative in skeleton {
         fs::create_dir_all(target.join(relative))
             .map_err(|error| BootstrapError::Io(error.to_string()))?;
@@ -442,7 +441,7 @@ fn install_rootfs_with_runner(
             &log,
         )?;
     }
-    prepare_chroot_support(runner, &target, &log)?;
+    prepare_chroot_support(runner, &target, &log, cross_emulator.as_deref())?;
 
     let mut unpack_args: Vec<OsString> = vec![
         format!("--root={}", target.display()).into(),
@@ -461,6 +460,7 @@ fn install_rootfs_with_runner(
         fs::remove_file(policy).map_err(|error| BootstrapError::Io(error.to_string()))?;
     }
 
+    guard.commit();
     Ok(BootstrapReport {
         packages,
         staged_dirs: skeleton.len(),
@@ -512,7 +512,56 @@ fn require_root(runner: &dyn ProcessRunner) -> Result<(), BootstrapError> {
     Ok(())
 }
 
-fn require_native_arch(runner: &dyn ProcessRunner, requested: &str) -> Result<(), BootstrapError> {
+struct InstallRollbackGuard {
+    target: Option<PathBuf>,
+}
+
+impl InstallRollbackGuard {
+    fn create_fresh(target: PathBuf) -> Result<Self, BootstrapError> {
+        fs::create_dir(&target).map_err(|error| {
+            BootstrapError::UnsafePath(format!("could not create fresh target directory: {error}"))
+        })?;
+        Ok(Self {
+            target: Some(target),
+        })
+    }
+
+    fn path(&self) -> &Path {
+        self.target
+            .as_deref()
+            .expect("rollback guard queried after commit")
+    }
+
+    fn commit(&mut self) {
+        self.target = None;
+    }
+}
+
+impl Drop for InstallRollbackGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.target.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn qemu_emulator_for_arch(arch: &str) -> Option<&'static str> {
+    match arch {
+        "amd64" => Some("qemu-x86_64-static"),
+        "arm64" => Some("qemu-aarch64-static"),
+        "armhf" | "armel" => Some("qemu-arm-static"),
+        "i386" => Some("qemu-i386-static"),
+        "riscv64" => Some("qemu-riscv64-static"),
+        "ppc64el" => Some("qemu-ppc64le-static"),
+        "s390x" => Some("qemu-s390x-static"),
+        _ => None,
+    }
+}
+
+fn resolve_arch_emulator(
+    runner: &dyn ProcessRunner,
+    requested: &str,
+) -> Result<Option<PathBuf>, BootstrapError> {
     let output = runner.output("dpkg", &[OsString::from("--print-architecture")])?;
     if !output.success {
         return Err(BootstrapError::Io(
@@ -520,12 +569,24 @@ fn require_native_arch(runner: &dyn ProcessRunner, requested: &str) -> Result<()
         ));
     }
     let native = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if requested != native {
+    if requested == native {
+        return Ok(None);
+    }
+    let emulator = qemu_emulator_for_arch(requested).ok_or_else(|| {
+        BootstrapError::InvalidOption(format!(
+            "target architecture '{requested}' differs from host architecture '{native}' and has no known QEMU user-mode emulator"
+        ))
+    })?;
+    let which_out = runner.output("which", &[OsString::from(emulator)])?;
+    let resolved = String::from_utf8_lossy(&which_out.stdout)
+        .trim()
+        .to_string();
+    if !which_out.success || resolved.is_empty() {
         return Err(BootstrapError::InvalidOption(format!(
-            "target architecture '{requested}' differs from host architecture '{native}'; cross-architecture configuration is not supported yet"
+            "target architecture '{requested}' differs from host architecture '{native}' and required emulator '{emulator}' was not found"
         )));
     }
-    Ok(())
+    Ok(Some(PathBuf::from(resolved)))
 }
 
 fn prepare_install_target(target: &Path) -> Result<PathBuf, BootstrapError> {
@@ -574,6 +635,7 @@ fn prepare_chroot_support(
     runner: &dyn ProcessRunner,
     target: &Path,
     log: &Path,
+    cross_emulator: Option<&Path>,
 ) -> Result<(), BootstrapError> {
     let devices = [
         ("null", "c", "1", "3", "666"),
@@ -591,7 +653,26 @@ fn prepare_chroot_support(
     ensure_real_directory(&target.join("sys"))?;
     ensure_real_directory(&target.join("run"))?;
     ensure_real_directory(&target.join("usr"))?;
+    ensure_real_directory(&target.join("usr/bin"))?;
     ensure_real_directory(&target.join("usr/sbin"))?;
+    if let Some(emu_src) = cross_emulator {
+        let emu_name = emu_src.file_name().ok_or_else(|| {
+            BootstrapError::InvalidOption("invalid cross-architecture emulator path".into())
+        })?;
+        let emu_dst = target.join("usr/bin").join(emu_name);
+        fs::copy(emu_src, &emu_dst).map_err(|error| {
+            BootstrapError::Io(format!(
+                "could not stage cross-arch emulator {}: {error}",
+                emu_src.display()
+            ))
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&emu_dst, fs::Permissions::from_mode(0o755))
+                .map_err(|error| BootstrapError::Io(error.to_string()))?;
+        }
+    }
     for (name, kind, major, minor, mode) in devices {
         let path = target.join("dev").join(name);
         runner.run_logged(
@@ -712,6 +793,8 @@ mod tests {
     #[derive(Default)]
     struct FakeRunner {
         commands: RefCell<Vec<(String, Vec<String>)>>,
+        fail_program: Option<String>,
+        emulator_path: Option<PathBuf>,
     }
 
     impl ProcessRunner for FakeRunner {
@@ -725,6 +808,18 @@ mod tests {
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
             self.commands.borrow_mut().push((program.into(), args));
+            if program == "which" {
+                return match &self.emulator_path {
+                    Some(path) => Ok(ProcessOutput {
+                        success: true,
+                        stdout: path.display().to_string().into_bytes(),
+                    }),
+                    None => Ok(ProcessOutput {
+                        success: false,
+                        stdout: Vec::new(),
+                    }),
+                };
+            }
             let stdout = if program == "id" {
                 b"0".to_vec()
             } else {
@@ -749,6 +844,9 @@ mod tests {
             self.commands
                 .borrow_mut()
                 .push((program.into(), rendered.clone()));
+            if self.fail_program.as_deref() == Some(program) {
+                return Err(BootstrapError::Io(format!("{program} simulated failure")));
+            }
             if program == "apt-get" && rendered.first().is_some_and(|arg| arg == "install") {
                 let archive_dir = rendered
                     .iter()
@@ -972,5 +1070,76 @@ mod tests {
             "user data"
         );
         fs::remove_dir_all(parent).expect("remove test parent");
+    }
+
+    #[test]
+    fn interrupted_install_rolls_back_partial_target_directory() {
+        // Arrange
+        let dir = std::env::temp_dir().join(format!("mmdeb-rollback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let runner = FakeRunner {
+            fail_program: Some("dpkg".into()),
+            ..Default::default()
+        };
+        let mut cfg = sample_config(dir.clone());
+        cfg.mode = IsolationMode::Auto;
+        cfg.dry_run = false;
+
+        // Act
+        let result = install_rootfs_with_runner(&cfg, &runner);
+
+        // Assert
+        assert!(matches!(result, Err(BootstrapError::Io(_))));
+        assert!(
+            !dir.exists(),
+            "partial target directory must be removed on interrupted install"
+        );
+    }
+
+    #[test]
+    fn cross_arch_install_stages_qemu_emulator_when_available() {
+        // Arrange
+        let base = std::env::temp_dir().join(format!("mmdeb-cross-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("create temp base");
+        let emu_src = base.join("qemu-aarch64-static");
+        fs::write(&emu_src, b"#!/bin/sh\n").expect("write fake qemu");
+        let target = base.join("rootfs");
+        let runner = FakeRunner {
+            emulator_path: Some(emu_src),
+            ..Default::default()
+        };
+        let mut cfg = sample_config(target.clone());
+        cfg.arch = "arm64".into();
+        cfg.mode = IsolationMode::Auto;
+        cfg.dry_run = false;
+
+        // Act
+        let report =
+            install_rootfs_with_runner(&cfg, &runner).expect("cross-arch install succeeds");
+
+        // Assert
+        assert!(!report.dry_run);
+        assert!(target.join("usr/bin/qemu-aarch64-static").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cross_arch_install_fails_fast_when_emulator_missing() {
+        // Arrange
+        let target = std::env::temp_dir().join(format!("mmdeb-noemu-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&target);
+        let runner = FakeRunner::default();
+        let mut cfg = sample_config(target.clone());
+        cfg.arch = "arm64".into();
+        cfg.mode = IsolationMode::Auto;
+        cfg.dry_run = false;
+
+        // Act
+        let result = install_rootfs_with_runner(&cfg, &runner);
+
+        // Assert
+        assert!(matches!(result, Err(BootstrapError::InvalidOption(_))));
+        assert!(!target.exists());
     }
 }

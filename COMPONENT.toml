@@ -18,5 +18,5 @@ depends_on = ["SigmaOS-apt", "SigmaOS-dpkg"]
 
 [maturity]
 status = "In Progress"
-test_evidence = "cargo build, 10 unit tests including a fake-runner install sequence, fmt, and clippy pass; live package acquisition and boot validation remain unverified"
-next_milestone = "Verify a live package installation in an isolated disposable environment, add rollback for interrupted installs, and evaluate cross-architecture support"
+test_evidence = "cargo build, 13 unit tests (including RAII rollback on interrupted install and cross-arch QEMU emulator staging) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live rootfs acquisition remains unverified"
+next_milestone = "Verify a live package installation in an isolated disposable environment"
