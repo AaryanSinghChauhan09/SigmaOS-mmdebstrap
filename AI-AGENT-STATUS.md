@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-mmdebstrap
 - **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
-- **Implementation:** Rust crate — 2 source file(s), ~1073 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~1242 LOC
 - **Language:** rust · **Maturity:** In Progress
-- **Tests:** no `tests/` dir · **CI workflows:** 1
-- **Last commit:** test: exercise rootfs install orchestration (2026-12-09)
+- **Tests:** `tests/` present · **CI workflows:** 1
+- **Last commit:** feat(mmdebstrap): add RAII install rollback guard, cross-arch QEMU emulator staging, and AAA CLI tests (2026-12-09)
 - **Working tree:** clean
 
 ## Connection status
@@ -25,7 +25,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 ## AI agent rules for future development
 
-Inspired by: SigmaOS fleet conventions (distro-grade engineering discipline)
+SigmaOS engineering baseline: SigmaOS engineering conventions.
+
 Fleet-wide rules (apply to every change in this repo):
 
 - SigmaOS-native code and docs only — no upstream project references;
