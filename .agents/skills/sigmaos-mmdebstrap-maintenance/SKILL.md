@@ -1,6 +1,6 @@
 ---
 name: sigmaos-mmdebstrap-maintenance
-description: Maintain SigmaOS-mmdebstrap (sigmaos): Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
+description: "Maintain SigmaOS-mmdebstrap (sigmaos): Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set"
 ---
 
 # SigmaOS-mmdebstrap Maintenance & Parity Skill
