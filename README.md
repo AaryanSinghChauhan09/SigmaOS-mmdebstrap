@@ -1,8 +1,76 @@
 # SigmaOS-mmdebstrap
-SigmaOS component. License: GPL-3.0-or-later. Rolling release.
-## Build
-```sh
-cargo build && cargo test
+
+Builds a Debian-compatible root filesystem by acquiring and installing a
+selected base package set — a mmdebstrap-style bootstrap for the SigmaOS
+Debian track.
+
+- **Category:** Package management
+- **Language:** Rust
+- **Provides:** `mmdebstrap`, `debian-chroot-bootstrap`
+
+## What it does
+
+`sigmaos-mmdebstrap` creates a target rootfs directory, writes
+`etc/apt/sources.list` pointing at the given mirror(s), seeds an empty
+dpkg status file, then drives the host `apt` with `Dir::State`/`Dir::Cache`
+overrides aimed into the target so packages unpack directly into the
+chroot — no debootstrap required. An `InstallRollbackGuard` removes a
+partially-created target if the run is interrupted, and cross-architecture
+installs stage a QEMU user-mode emulator (`qemu-<arch>-static`) when the
+target arch differs from the host.
+
+`--dry-run` stops after planning: it validates the config and reports the
+resolved package list and staged directory skeleton without touching the
+target.
+
+## Variants
+
+| `--variant` | Base package set |
+|---|---|
+| `essential` | base-files, bash, coreutils, dpkg |
+| `minbase` (default) | + apt |
+| `apt` | + ca-certificates |
+| `standard` | + systemd, iproute2 |
+
+`--include=pkg,...` / `--exclude=pkg,...` adjust the resolved set;
+`--component=main,contrib` controls apt components; `--arch` selects the
+target architecture. `--mode` accepts `auto|unshare|fakeroot|chrootless`
+but only `auto` is implemented for real installs.
+
+## CLI
+
 ```
+sigmaos-mmdebstrap [--dry-run] [--variant=minbase] [--arch=amd64]
+    [--component=main] [--include=pkg,...] [--exclude=pkg,...]
+    [--mode=auto] <suite> <target> [mirror ...]
+
+sigmaos-mmdebstrap trixie /srv/sigmaos-rootfs \
+    http://deb.debian.org/debian
+```
+
+Real installs must run as root and require `apt` on the host.
+
+## Status
+
+Live package installation is implemented (apt-driven, rollback-guarded,
+cross-arch via qemu-user) but per `COMPONENT.toml` still marked **In
+Progress**: live rootfs acquisition in a disposable environment is the
+next verification milestone.
+
+## Build & Test
+
+```sh
+cargo build
+cargo test          # 13 unit + 4 CLI AAA tests
+cargo clippy -- -D warnings
+cargo fmt --check
+```
+
+Part of the SigmaOS multi-repository component ecosystem.
+
 ## See Also
-- [SigmaOS](https://github.com/AaryanSinghChauhan09/SigmaOS)
+
+- [SigmaOS-debootstrap](https://github.com/AaryanSinghChauhan09/SigmaOS-debootstrap) — earlier base-system builder
+- [SigmaOS-apt](https://github.com/AaryanSinghChauhan09/SigmaOS-apt) — apt wrapper used for installs
+- [SigmaOS-dpkg](https://github.com/AaryanSinghChauhan09/SigmaOS-dpkg) — dpkg database tools
+- [SigmaOS-ISO](https://github.com/AaryanSinghChauhan09/SigmaOS-ISO) — Debian live image + installer
