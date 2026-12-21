@@ -19,18 +19,18 @@ Use this skill whenever modifying `SigmaOS-mmdebstrap` code, tests, manifests, o
 | **Category** | Package Management |
 | **Language** | unknown |
 | **License** | GPL-3.0-or-later |
-| **Tier** | Not recorded |
+| **Tier** | Not declared in COMPONENT.toml |
 | **Provides** | "mmdebstrap", "debian-chroot-bootstrap" |
 | **Depends on** | "SigmaOS-apt", "SigmaOS-dpkg" |
 
 ## 2. Current Status
 
-- **Working State:** Not recorded
-- **Maturity:** Not recorded
-- **Test Evidence:** Not recorded
-- **Next Milestone:** Not recorded
-- **CI Workflows:** Not recorded
-- **Git State:** Not recorded
+- **Working State:** Implemented — see STATUS.md
+- **Maturity:** In Progress
+- **Test Evidence:** 17 cargo #[test] cases; see STATUS.md for verification evidence
+- **Next Milestone:** See STATUS.md §1 and wiki REMAINING_WORK.md backlog
+- **CI Workflows:** see .github/workflows/
+- **Git State:** `main` @ d990381; uncommitted changes present
 
 ## 3. Rules & Guidelines
 

@@ -11,8 +11,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust — 3 source file(s), ~1331 LOC + 1 shell script(s), ~79 LOC
 - **Language:** rust · **Maturity:** In Progress
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** docs(contributing): replace stub with fleet-standard guide (2026-12-21)
-- **Working tree:** clean
+- **Last commit:** docs: refresh STATUS.md what's-next + skill maturity + generated snapshots (2026-12-21)
+- **Working tree:** 1 uncommitted change(s)
 
 ## Connection status
 
@@ -22,6 +22,15 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Interconnect:** `tools-sigmaos.sh` present
 - **Provides:** mmdebstrap, debian-chroot-bootstrap
 - **Depends on:** SigmaOS-apt, SigmaOS-dpkg
+
+## What's next
+
+- **Declared maturity:** `In Progress`
+- **Next milestone:** Verify a live package installation in an isolated disposable environment
+- **Test evidence:** cargo build, 13 unit tests (including RAII rollback on interrupted install and cross-arch QEMU emulator staging) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live rootfs acquisition remains unverified
+- Declared next milestone: Verify a live package installation in an isolated disposable environment
+- Verify declared maturity against `cargo test` evidence in STATUS.md; close any gap before claiming a higher tier.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 ## AI agent rules for future development
 
