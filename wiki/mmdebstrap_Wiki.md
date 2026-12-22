@@ -6,7 +6,7 @@ Builds a Debian-compatible root filesystem by acquiring and installing a selecte
 
 SigmaOS-mmdebstrap is a SigmaOS component. **Kind:** package_manager · **Category:** sigmaos
 
-**Provides:** `mmdebstrap` `debian-chroot-bootstrap`
+**Provides:** `mmdebstrap`, `debian-chroot-bootstrap`
 
 **Depends on:** `SigmaOS-apt` `SigmaOS-dpkg`
 
