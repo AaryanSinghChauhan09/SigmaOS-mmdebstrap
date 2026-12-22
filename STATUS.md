@@ -15,7 +15,7 @@
 
 ## Contract
 
-- Provides:  mmdebstrap  debian-chroot-bootstrap
+- Provides:  `mmdebstrap`, `debian-chroot-bootstrap`
 - Depends on:  SigmaOS-apt  SigmaOS-dpkg
 - Interconnect hook: `tools-sigmaos.sh`
 
