@@ -17,6 +17,6 @@ provides = ["mmdebstrap", "debian-chroot-bootstrap"]
 depends_on = ["SigmaOS-apt", "SigmaOS-dpkg"]
 
 [maturity]
-status = "In Progress"
+status = "Beta"
 test_evidence = "cargo build, 13 unit tests (including RAII rollback on interrupted install and cross-arch QEMU emulator staging) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live rootfs acquisition remains unverified"
 next_milestone = "Verify a live package installation in an isolated disposable environment"
