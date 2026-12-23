@@ -4,6 +4,7 @@ kind = "package_manager"
 version = "0.1.0"
 format = "source"
 id = "sigmaos-mmdebstrap"
+language = "rust"
 license = "GPL-3.0-or-later"
 description = "Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set"
 
