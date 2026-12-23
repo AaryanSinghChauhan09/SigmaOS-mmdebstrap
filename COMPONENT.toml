@@ -1,5 +1,5 @@
 [component]
-name = "mmdebstrap"
+name = "SigmaOS-mmdebstrap"
 kind = "package_manager"
 version = "0.1.0"
 format = "source"
