@@ -9,9 +9,9 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Component:** SigmaOS-mmdebstrap
 - **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
 - **Implementation:** Rust — 3 source file(s), ~1331 LOC + 1 shell script(s), ~79 LOC
-- **Language:** rust · **Maturity:** In Progress
+- **Language:** rust · **Maturity:** Beta
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** docs: add Build & Test section to AGENTS.md (2026-12-23)
+- **Last commit:** chore(manifest): backfill language field (2026-12-23)
 - **Working tree:** clean
 
 ## Connection status
@@ -25,11 +25,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 ## What's next
 
-- **Declared maturity:** `In Progress`
+- **Declared maturity:** `Beta`
 - **Next milestone:** Verify a live package installation in an isolated disposable environment
 - **Test evidence:** cargo build, 13 unit tests (including RAII rollback on interrupted install and cross-arch QEMU emulator staging) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live rootfs acquisition remains unverified
 - Declared next milestone: Verify a live package installation in an isolated disposable environment
-- Verify declared maturity against `cargo test` evidence in STATUS.md; close any gap before claiming a higher tier.
+- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
 ## AI agent rules for future development
