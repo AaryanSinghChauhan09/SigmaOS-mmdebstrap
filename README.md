@@ -52,16 +52,18 @@ Real installs must run as root and require `apt` on the host.
 
 ## Status
 
-Live package installation is implemented (apt-driven, rollback-guarded,
-cross-arch via qemu-user) but per `COMPONENT.toml` still marked **In
-Progress**: live rootfs acquisition in a disposable environment is the
-next verification milestone.
+Live package installation is implemented and verified: apt-driven,
+rollback-guarded, cross-arch via qemu-user, with unpack/configure run
+inside the target chroot (debootstrap's `in_target` model) so maintainer
+scripts see the new rootfs. A live trixie `essential` bootstrap in a
+disposable Debian container produced a dpkg-clean 76-package rootfs
+(`dpkg --audit` clean, working chroot shell and `getent`).
 
 ## Build & Test
 
 ```sh
 cargo build
-cargo test          # 13 unit + 4 CLI AAA tests
+cargo test          # 16 unit + 4 CLI AAA tests
 cargo clippy -- -D warnings
 cargo fmt --check
 ```

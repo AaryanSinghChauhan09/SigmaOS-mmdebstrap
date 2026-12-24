@@ -3,6 +3,7 @@ name = "sigmaos-mmdebstrap"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/AaryanSinghChauhan09/SigmaOS-mmdebstrap"
 description = "Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set"
 
 [dependencies]

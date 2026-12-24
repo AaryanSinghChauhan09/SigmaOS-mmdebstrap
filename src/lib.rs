@@ -34,29 +34,48 @@ impl Variant {
         }
     }
 
-    pub fn base_packages(self) -> &'static [&'static str] {
+    /// Debian `required`-priority package set: everything needed for a
+    /// working base system, including the shell tools maintainer scripts
+    /// (`preinst`/`postinst`) invoke during `dpkg --unpack`/`--configure`.
+    /// Libraries and other dependencies are resolved by apt automatically.
+    pub fn base_packages(self) -> Vec<&'static str> {
+        const ESSENTIAL: &[&str] = &[
+            "base-files",
+            "base-passwd",
+            "bash",
+            "bsdutils",
+            "coreutils",
+            "dash",
+            "debianutils",
+            "diffutils",
+            "dpkg",
+            "findutils",
+            "grep",
+            "gzip",
+            "hostname",
+            "init-system-helpers",
+            "libc-bin",
+            "login",
+            "mawk",
+            "mount",
+            "ncurses-base",
+            "ncurses-bin",
+            "passwd",
+            "perl-base",
+            "sed",
+            "sysvinit-utils",
+            "tar",
+            "usrmerge",
+            "util-linux",
+        ];
+        let mut pkgs: Vec<&'static str> = ESSENTIAL.to_vec();
         match self {
-            Self::Essential => &["base-files", "bash", "coreutils", "dpkg"],
-            Self::Minbase => &["base-files", "bash", "coreutils", "dpkg", "apt"],
-            Self::Apt => &[
-                "base-files",
-                "bash",
-                "coreutils",
-                "dpkg",
-                "apt",
-                "ca-certificates",
-            ],
-            Self::Standard => &[
-                "base-files",
-                "bash",
-                "coreutils",
-                "dpkg",
-                "apt",
-                "ca-certificates",
-                "systemd",
-                "iproute2",
-            ],
+            Self::Essential => {}
+            Self::Minbase => pkgs.push("apt"),
+            Self::Apt => pkgs.extend(["apt", "ca-certificates"]),
+            Self::Standard => pkgs.extend(["apt", "ca-certificates", "systemd", "iproute2"]),
         }
+        pkgs
     }
 }
 
@@ -241,6 +260,7 @@ trait ProcessRunner {
         program: &str,
         args: &[OsString],
         log_path: &Path,
+        chroot: Option<&Path>,
     ) -> Result<(), BootstrapError>;
 }
 
@@ -353,6 +373,10 @@ fn install_rootfs_with_runner(
     }
 
     let log = target.join("var/log/apt/sigmaos-bootstrap.log");
+    // Set up devices, /proc, and policy-rc.d before touching the network:
+    // a target on a `nodev` filesystem fails here instead of halfway
+    // through package configuration.
+    prepare_chroot_support(runner, &target, &log, cross_emulator.as_deref())?;
     let apt_options = vec![
         "Dir::Etc::main=/dev/null".to_string(),
         "Dir::Etc::parts=-".to_string(),
@@ -396,6 +420,7 @@ fn install_rootfs_with_runner(
             .map(Into::into)
             .collect::<Vec<OsString>>(),
         &log,
+        None,
     )?;
 
     let mut install_args = vec![
@@ -414,6 +439,7 @@ fn install_rootfs_with_runner(
             .map(Into::into)
             .collect::<Vec<OsString>>(),
         &log,
+        None,
     )?;
 
     let archive_dir = target.join("var/cache/apt/archives");
@@ -439,22 +465,86 @@ fn install_rootfs_with_runner(
                 target.as_os_str().to_owned(),
             ],
             &log,
+            None,
         )?;
     }
-    prepare_chroot_support(runner, &target, &log, cross_emulator.as_deref())?;
+    merge_usr(&target)?;
 
-    let mut unpack_args: Vec<OsString> = vec![
-        format!("--root={}", target.display()).into(),
-        "--unpack".into(),
-    ];
-    unpack_args.extend(archives.iter().map(|path| path.as_os_str().to_owned()));
-    runner.run_logged("dpkg", &unpack_args, &log)?;
+    // Unpack and configure run *inside* the target chroot (debootstrap's
+    // `in_target` model): `dpkg --root` executes maintainer scripts on the
+    // host where `/bin/sh` and the unpacked tools do not exist, while a
+    // chroot gives scripts the same view they will have at runtime.
+    // `--force-depends`/`--force-configure-any` downgrade pre-dependence
+    // ordering complaints to warnings — the same bootstrap ordering
+    // workaround debootstrap takes; real unpack/script failures still
+    // surface as errors.
+    let deb_args: Vec<OsString> = archives
+        .iter()
+        .map(|path| chroot_relative(&target, path))
+        .collect();
+    let mut unpack_args: Vec<OsString> = vec!["--force-depends".into(), "--unpack".into()];
+    unpack_args.extend(deb_args.iter().cloned());
+    runner.run_logged("dpkg", &unpack_args, &log, Some(&target))?;
+
+    // Some maintainer scripts invoke `awk` before mawk is configured;
+    // provide the conventional symlink (mawk ships it too, so this is a
+    // no-op whenever the package already placed it).
+    let awk = target.join("usr/bin/awk");
+    if fs::symlink_metadata(&awk).is_err() {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("mawk", &awk)
+                .map_err(|error| BootstrapError::Io(error.to_string()))?;
+        }
+    }
+
+    // Stub start-stop-daemon while maintainer scripts run so service
+    // management calls become no-ops (policy-rc.d alone does not cover
+    // scripts that invoke it directly). Restored after configure.
+    let ssd = target.join("sbin/start-stop-daemon");
+    let ssd_real = target.join("sbin/start-stop-daemon.REAL");
+    let ssd_stubbed = ssd.exists() && fs::rename(&ssd, &ssd_real).is_ok();
+    if ssd_stubbed {
+        fs::write(
+            &ssd,
+            b"#!/bin/sh\necho\necho \"Warning: Fake start-stop-daemon called, doing nothing\"\n",
+        )
+        .map_err(|error| BootstrapError::Io(error.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&ssd, fs::Permissions::from_mode(0o755))
+                .map_err(|error| BootstrapError::Io(error.to_string()))?;
+        }
+    }
+
+    // Configure retries until every pending package is configured:
+    // dpkg stops at packages whose dependencies are not yet configured,
+    // so later passes pick up what earlier ones unlocked.
     let configure_args = [
-        OsString::from(format!("--root={}", target.display())),
         OsString::from("--configure"),
         OsString::from("--pending"),
+        OsString::from("--force-configure-any"),
+        OsString::from("--force-depends"),
     ];
-    runner.run_logged("dpkg", &configure_args, &log)?;
+    let mut configure_err = None;
+    for _pass in 0..=archives.len() {
+        match runner.run_logged("dpkg", &configure_args, &log, Some(&target)) {
+            Ok(()) => {
+                configure_err = None;
+                break;
+            }
+            Err(e) => configure_err = Some(e),
+        }
+    }
+    if ssd_stubbed {
+        let _ = fs::remove_file(&ssd);
+        let _ = fs::rename(&ssd_real, &ssd);
+    }
+    let _ = runner.output("umount", &[target.join("proc").as_os_str().to_owned()]);
+    if let Some(e) = configure_err {
+        return Err(e);
+    }
     let policy = target.join("usr/sbin/policy-rc.d");
     if fs::read(&policy).ok().as_deref() == Some(b"#!/bin/sh\nexit 101\n") {
         fs::remove_file(policy).map_err(|error| BootstrapError::Io(error.to_string()))?;
@@ -540,6 +630,14 @@ impl InstallRollbackGuard {
 impl Drop for InstallRollbackGuard {
     fn drop(&mut self) {
         if let Some(dir) = self.target.take() {
+            // Preserve the bootstrap log outside the rolled-back tree so
+            // post-mortem diagnostics survive the cleanup.
+            let log = dir.join("var/log/apt/sigmaos-bootstrap.log");
+            if let (Ok(contents), Some(parent)) = (fs::read(&log), dir.parent()) {
+                let preserved =
+                    parent.join(format!("sigmaos-bootstrap-{}.log", std::process::id()));
+                let _ = fs::write(preserved, contents);
+            }
             let _ = fs::remove_dir_all(dir);
         }
     }
@@ -631,6 +729,92 @@ fn append_apt_options(args: &mut Vec<String>, options: &[String]) {
     }
 }
 
+/// Map a host-side path under `target` to its path inside the chroot.
+fn chroot_relative(target: &Path, host_path: &Path) -> OsString {
+    match host_path.strip_prefix(target) {
+        Ok(relative) => {
+            let mut inside = OsString::from("/");
+            inside.push(relative);
+            inside
+        }
+        Err(_) => host_path.as_os_str().to_owned(),
+    }
+}
+
+/// Merge top-level `/bin`, `/sbin`, `/lib*` directories into `/usr/*` and
+/// replace them with symlinks — the merged-/usr layout Debian trixie
+/// expects (debootstrap's `merge_usr`). Already-merged trees (base-files
+/// ships the symlinks) are left untouched.
+fn merge_usr(target: &Path) -> Result<(), BootstrapError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        for dir in ["bin", "lib", "lib32", "lib64", "libo32", "libx32", "sbin"] {
+            let path = target.join(dir);
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.file_type().is_symlink() => continue,
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => {
+                    return Err(BootstrapError::UnsafePath(format!(
+                        "cannot merge non-directory {} into /usr",
+                        path.display()
+                    )));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(BootstrapError::Io(error.to_string())),
+            }
+            let merged = target.join("usr").join(dir);
+            merge_dir_into(&path, &merged)?;
+            fs::remove_dir(&path).map_err(|error| BootstrapError::Io(error.to_string()))?;
+            symlink(format!("usr/{dir}"), &path)
+                .map_err(|error| BootstrapError::Io(error.to_string()))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        Ok(())
+    }
+}
+
+/// Recursively move the contents of `src` into `dst`, refusing conflicts
+/// where both sides exist as different non-directory entries.
+#[cfg(unix)]
+fn merge_dir_into(src: &Path, dst: &Path) -> Result<(), BootstrapError> {
+    fs::create_dir_all(dst).map_err(|error| BootstrapError::Io(error.to_string()))?;
+    for entry in fs::read_dir(src).map_err(|error| BootstrapError::Io(error.to_string()))? {
+        let entry = entry.map_err(|error| BootstrapError::Io(error.to_string()))?;
+        let source = entry.path();
+        let target_entry = dst.join(entry.file_name());
+        let source_meta =
+            fs::symlink_metadata(&source).map_err(|error| BootstrapError::Io(error.to_string()))?;
+        match fs::symlink_metadata(&target_entry) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::rename(&source, &target_entry)
+                    .map_err(|error| BootstrapError::Io(error.to_string()))?;
+            }
+            Ok(dest_meta)
+                if dest_meta.is_dir()
+                    && !dest_meta.file_type().is_symlink()
+                    && source_meta.is_dir()
+                    && !source_meta.file_type().is_symlink() =>
+            {
+                merge_dir_into(&source, &target_entry)?;
+                fs::remove_dir(&source).map_err(|error| BootstrapError::Io(error.to_string()))?;
+            }
+            _ => {
+                return Err(BootstrapError::UnsafePath(format!(
+                    "merge-usr conflict between {} and {}",
+                    source.display(),
+                    target_entry.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn prepare_chroot_support(
     runner: &dyn ProcessRunner,
     target: &Path,
@@ -685,7 +869,47 @@ fn prepare_chroot_support(
                 minor.into(),
             ],
             log,
+            None,
         )?;
+    }
+    // Verify the device nodes are actually usable: filesystems mounted
+    // `nodev` (tmpfs, some bind mounts) accept mknod but deny access, which
+    // otherwise surfaces much later as cryptic maintainer-script failures.
+    OpenOptions::new()
+        .write(true)
+        .open(target.join("dev/null"))
+        .and_then(|mut file| file.write_all(b""))
+        .map_err(|error| {
+            BootstrapError::UnsafePath(format!(
+                "target device nodes are not writable (filesystem may be mounted nodev): {error}"
+            ))
+        })?;
+    // Best-effort /proc for maintainer scripts (debootstrap mounts it for
+    // the second stage); failure is tolerated since most scripts do not
+    // need it and unprivileged/container environments may refuse mounts.
+    let proc_dir = target.join("proc").as_os_str().to_owned();
+    let mounted = runner
+        .output(
+            "mount",
+            &[
+                OsString::from("-t"),
+                OsString::from("proc"),
+                OsString::from("proc"),
+                proc_dir.clone(),
+            ],
+        )
+        .map(|out| out.success)
+        .unwrap_or(false);
+    if !mounted {
+        let _ = runner.output(
+            "mount",
+            &[
+                OsString::from("-o"),
+                OsString::from("rbind"),
+                OsString::from("/proc"),
+                proc_dir,
+            ],
+        );
     }
     let policy = target.join("usr/sbin/policy-rc.d");
     OpenOptions::new()
@@ -719,7 +943,23 @@ fn ensure_real_directory(path: &Path) -> Result<(), BootstrapError> {
     }
 }
 
-fn run_logged<I>(program: &str, args: &[I], log_path: &Path) -> Result<(), BootstrapError>
+/// Environment for commands executed inside the target chroot, matching
+/// debootstrap's `in_target` invocation: the chroot's own bin dirs on PATH
+/// plus noninteractive debconf settings.
+fn chroot_env() -> Vec<(String, OsString)> {
+    vec![
+        ("PATH".into(), "/sbin:/usr/sbin:/bin:/usr/bin".into()),
+        ("DEBIAN_FRONTEND".into(), "noninteractive".into()),
+        ("DEBCONF_NONINTERACTIVE_SEEN".into(), "true".into()),
+    ]
+}
+
+fn run_logged<I>(
+    program: &str,
+    args: &[I],
+    log_path: &Path,
+    chroot: Option<&Path>,
+) -> Result<(), BootstrapError>
 where
     I: AsRef<std::ffi::OsStr>,
 {
@@ -741,13 +981,28 @@ where
     let stderr = log
         .try_clone()
         .map_err(|error| BootstrapError::Io(error.to_string()))?;
-    let mut command = Command::new(program);
+    let mut command = if let Some(target) = chroot {
+        // Run the tool inside the target root so maintainer scripts and
+        // helper lookups (`/bin/sh`, `ldconfig`, `getent`, ...) resolve
+        // against the new rootfs exactly as they will at runtime.
+        let mut chroot_cmd = Command::new("chroot");
+        chroot_cmd.arg(target).arg(program);
+        chroot_cmd
+    } else {
+        Command::new(program)
+    };
     command
         .args(args.iter().map(AsRef::as_ref))
+        .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr));
     if program == "apt-get" {
         command.env("APT_CONFIG", "/dev/null");
+    }
+    if chroot.is_some() {
+        for (key, value) in chroot_env() {
+            command.env(key, value);
+        }
     }
     let status = command
         .status()
@@ -780,8 +1035,9 @@ impl ProcessRunner for SystemProcessRunner {
         program: &str,
         args: &[OsString],
         log_path: &Path,
+        chroot: Option<&Path>,
     ) -> Result<(), BootstrapError> {
-        run_logged(program, args, log_path)
+        run_logged(program, args, log_path, chroot)
     }
 }
 
@@ -836,6 +1092,7 @@ mod tests {
             program: &str,
             args: &[OsString],
             log: &Path,
+            _chroot: Option<&Path>,
         ) -> Result<(), BootstrapError> {
             let rendered = args
                 .iter()
@@ -1141,5 +1398,69 @@ mod tests {
         // Assert
         assert!(matches!(result, Err(BootstrapError::InvalidOption(_))));
         assert!(!target.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn merge_usr_moves_legacy_dirs_and_links_them() {
+        // Arrange
+        let dir = std::env::temp_dir().join(format!("mmdeb-mergeusr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin")).expect("mkdir bin");
+        fs::create_dir_all(dir.join("usr/bin")).expect("mkdir usr/bin");
+        fs::create_dir_all(dir.join("usr/lib")).expect("mkdir usr/lib");
+        fs::write(dir.join("bin/tool"), b"bin-tool").expect("write bin tool");
+        fs::write(dir.join("usr/bin/tool2"), b"usr-tool2").expect("write usr tool");
+        fs::create_dir_all(dir.join("bin/sub")).expect("mkdir bin/sub");
+        fs::write(dir.join("bin/sub/nested"), b"nested").expect("write nested");
+        fs::create_dir_all(dir.join("sbin")).expect("mkdir sbin");
+        fs::write(dir.join("sbin/daemon"), b"daemon").expect("write daemon");
+        // Act
+        merge_usr(&dir).expect("merge_usr succeeds");
+        // Assert
+        assert_eq!(fs::read(dir.join("usr/bin/tool")).unwrap(), b"bin-tool");
+        assert_eq!(fs::read(dir.join("usr/bin/sub/nested")).unwrap(), b"nested");
+        assert_eq!(fs::read(dir.join("usr/sbin/daemon")).unwrap(), b"daemon");
+        assert!(fs::symlink_metadata(dir.join("bin"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(fs::symlink_metadata(dir.join("sbin"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::read_link(dir.join("bin")).unwrap(),
+            PathBuf::from("usr/bin")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn merge_usr_rejects_conflicting_entries() {
+        // Arrange
+        let dir = std::env::temp_dir().join(format!("mmdeb-mergeconf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("bin")).expect("mkdir bin");
+        fs::create_dir_all(dir.join("usr/bin")).expect("mkdir usr/bin");
+        fs::write(dir.join("bin/clash"), b"old").expect("write bin clash");
+        fs::write(dir.join("usr/bin/clash"), b"new").expect("write usr clash");
+        // Act
+        let result = merge_usr(&dir);
+        // Assert
+        assert!(matches!(result, Err(BootstrapError::UnsafePath(_))));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chroot_relative_strips_target_prefix() {
+        // Arrange
+        let target = Path::new("/work/rootfs");
+        let host = target.join("var/cache/apt/archives/pkg.deb");
+        // Act
+        let inside = chroot_relative(target, &host);
+        // Assert
+        assert_eq!(inside, OsString::from("/var/cache/apt/archives/pkg.deb"));
     }
 }

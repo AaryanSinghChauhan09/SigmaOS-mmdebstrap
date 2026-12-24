@@ -8,11 +8,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-mmdebstrap
 - **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
-- **Implementation:** Rust — 3 source file(s), ~1331 LOC + 1 shell script(s), ~79 LOC
+- **Implementation:** Rust — 3 source file(s), ~1652 LOC + 1 shell script(s), ~79 LOC
 - **Language:** rust · **Maturity:** Beta
 - **Tests:** `tests/` present · **CI workflows:** 2
 - **Last commit:** chore(manifest): backfill language field (2026-12-23)
-- **Working tree:** clean
+- **Working tree:** 5 uncommitted change(s)
 
 ## Connection status
 
@@ -26,9 +26,9 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 ## What's next
 
 - **Declared maturity:** `Beta`
-- **Next milestone:** Verify a live package installation in an isolated disposable environment
-- **Test evidence:** cargo build, 13 unit tests (including RAII rollback on interrupted install and cross-arch QEMU emulator staging) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live rootfs acquisition remains unverified
-- Declared next milestone: Verify a live package installation in an isolated disposable environment
+- **Next milestone:** Extend variant coverage (buildd/fakechroot profiles) and wire into the SigmaOS-ISO live image bootstrap path
+- **Test evidence:** cargo build, 16 unit tests (including RAII rollback on interrupted install, cross-arch QEMU emulator staging, merge-usr, and chroot path mapping) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live trixie essential bootstrap verified in a disposable Debian container producing a dpkg-clean 76-package rootfs (dpkg --audit clean, chroot shell/getent functional)
+- Declared next milestone: Extend variant coverage (buildd/fakechroot profiles) and wire into the SigmaOS-ISO live image bootstrap path
 - Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 

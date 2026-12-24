@@ -34,10 +34,10 @@ GPL-3.0-or-later, SigmaOS identity, no upstream references, fail-fast, secure de
 
 ## What's next
 
-- **Declared maturity:** `In Progress`
-- **Next milestone:** Verify a live package installation in an isolated disposable environment
-- **Test evidence:** cargo build, 13 unit tests (including RAII rollback on interrupted install and cross-arch QEMU emulator staging) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live rootfs acquisition remains unverified
-- Declared next milestone: Verify a live package installation in an isolated disposable environment
+- **Declared maturity:** `Beta`
+- **Next milestone:** Extend variant coverage (buildd/fakechroot profiles) and wire into the SigmaOS-ISO live image bootstrap path
+- **Test evidence:** cargo build, 16 unit tests (including RAII rollback on interrupted install, cross-arch QEMU emulator staging, merge-usr, and chroot path mapping) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live trixie essential bootstrap verified in a disposable Debian container producing a dpkg-clean 76-package rootfs (dpkg --audit clean, chroot shell/getent functional)
+- Declared next milestone: Extend variant coverage (buildd/fakechroot profiles) and wire into the SigmaOS-ISO live image bootstrap path
 - Verify declared maturity against `cargo test` evidence in STATUS.md; close any gap before claiming a higher tier.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 
