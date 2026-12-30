@@ -74,8 +74,9 @@ Maintainer: SigmaOS Contributors <sigmaos@users.noreply.github.com>
 Section: utils
 Priority: optional
 Depends: libc6
-Description: Multi-mirror Debian-compatible rootfs and chroot bootstrapper.
- Multi-mirror Debian-compatible rootfs and chroot bootstrapper.
+Description: Debian-compatible rootfs builder (mmdebstrap-style)
+ Builds a Debian-compatible root filesystem by acquiring and installing a
+ selected base package set
 CTL
 
 mkdir -p "$OUT"
