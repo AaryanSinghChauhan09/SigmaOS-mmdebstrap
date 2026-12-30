@@ -9,7 +9,7 @@ fn bin_path() -> &'static str {
 }
 
 #[test]
-fn help_prints_usage_and_exits_two_aaa() {
+fn help_prints_usage_and_exits_zero_aaa() {
     // Arrange
     let mut cmd = Command::new(bin_path());
     cmd.arg("--help");
@@ -18,9 +18,24 @@ fn help_prints_usage_and_exits_two_aaa() {
     let out = cmd.output().expect("spawn sigmaos-mmdebstrap");
 
     // Assert
-    assert_eq!(out.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("usage: sigmaos-mmdebstrap"));
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("usage: sigmaos-mmdebstrap"));
+}
+
+#[test]
+fn version_prints_and_exits_zero_aaa() {
+    // Arrange
+    let mut cmd = Command::new(bin_path());
+    cmd.arg("--version");
+
+    // Act
+    let out = cmd.output().expect("spawn sigmaos-mmdebstrap");
+
+    // Assert
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.starts_with("sigmaos-mmdebstrap "));
 }
 
 #[test]

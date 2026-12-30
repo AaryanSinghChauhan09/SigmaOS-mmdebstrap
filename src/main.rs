@@ -7,9 +7,18 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
-        eprintln!("usage: sigmaos-mmdebstrap [--dry-run] [--variant=minbase] [--arch=amd64] [--component=main] [--include=pkg,...] [--exclude=pkg,...] [--mode=auto] <suite> <target> <mirror> [mirror ...]");
+    const USAGE: &str = "usage: sigmaos-mmdebstrap [--dry-run] [--variant=minbase] [--arch=amd64] [--component=main] [--include=pkg,...] [--exclude=pkg,...] [--mode=auto] <suite> <target> <mirror> [mirror ...]";
+    if args.is_empty() {
+        eprintln!("{USAGE}");
         return ExitCode::from(2);
+    }
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| a == "-V" || a == "--version") {
+        println!("sigmaos-mmdebstrap {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
     }
 
     let mut dry_run = false;
