@@ -25,13 +25,12 @@ Use this skill whenever modifying `SigmaOS-mmdebstrap` code, tests, manifests, o
 
 ## 2. Current Status
 
-- **Working State:** Implemented — see STATUS.md
-- **Maturity:** In Progress
-- **Test Evidence:** 17 cargo #[test] cases; see STATUS.md for verification evidence
-- **Next Milestone:** See STATUS.md §1 and wiki REMAINING_WORK.md backlog
+- **Working State:** Implemented — live package installation verified end-to-end in disposable Debian containers (chroot dpkg model, merge-usr, dpkg --audit clean)
+- **Maturity:** Beta
+- **Test Evidence:** 16 unit + 4 CLI AAA tests; live trixie essential bootstrap → dpkg-clean 76-package rootfs
+- **Next Milestone:** variant coverage (buildd/fakechroot) + SigmaOS-ISO bootstrap wiring
 - **CI Workflows:** see .github/workflows/
-- **Git State:** `main` @ d990381; uncommitted changes present
-
+- **Git State:** `main` clean, pushed
 ## 3. Rules & Guidelines
 
 ### 3.1 Non-Negotiable Directives (all SigmaOS repos)
