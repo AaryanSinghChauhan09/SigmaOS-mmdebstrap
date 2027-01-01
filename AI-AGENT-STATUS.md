@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-mmdebstrap
 - **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
-- **Implementation:** Rust — 3 source file(s), ~1652 LOC + 1 shell script(s), ~79 LOC
+- **Implementation:** Rust — 3 source file(s), ~1676 LOC + 2 shell script(s), ~206 LOC
 - **Language:** rust · **Maturity:** Beta
 - **Tests:** `tests/` present · **CI workflows:** 2
-- **Last commit:** skills: add Kali Linux benchmarks to parity skill (2026-12-24)
+- **Last commit:** docs(wiki): add _Sidebar.md navigation generated from wiki pages (2027-01-01)
 - **Working tree:** clean
 
 ## Connection status
