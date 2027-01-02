@@ -1,6 +1,7 @@
 ## SigmaOS-mmdebstrap
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-mmdebstrap — Development Plan
 - [mmdebstrap_Wiki](mmdebstrap_Wiki.md) — SigmaOS-mmdebstrap Component Wiki
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-mmdebstrap — Regression Matrix
 - [SIGMAOS-MMDEBSTRAP_Wiki](SIGMAOS-MMDEBSTRAP_Wiki.md) — SigmaOS-SigmaOS-mmdebstrap Component Wiki

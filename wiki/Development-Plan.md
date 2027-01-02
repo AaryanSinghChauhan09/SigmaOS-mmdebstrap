@@ -1,0 +1,51 @@
+# SigmaOS-mmdebstrap — Development Plan
+
+> **Last Updated:** 2027-01-02 · **Domain:** Live Image, Installer, Preseed & First-Run Polish · **Maturity:** `Beta`
+
+## 1. Current State & Contract
+
+- **Description:** Builds a Debian-compatible root filesystem by acquiring and installing a selected base package set
+- **Language / Scope:** `Rust` (2 source files, 1478 non-empty LOC, 1 test files)
+- **Provides:** `mmdebstrap`, `debian-chroot-bootstrap`
+- **Depends On:** `SigmaOS-apt`, `SigmaOS-dpkg`
+- **Test Evidence:** cargo build, 16 unit tests (including RAII rollback on interrupted install, cross-arch QEMU emulator staging, merge-usr, and chroot path mapping) + 4 AAA CLI integration tests, fmt, and clippy -D warnings pass; live trixie essential bootstrap verified in a disposable Debian container producing a dpkg-clean 76-package rootfs (dpkg --audit clean, chroot shell/getent functional)
+
+## 2. Open-Source OS Parity Benchmarks
+
+External distributions are referenced strictly as engineering benchmarks; shipped `SigmaOS-mmdebstrap` code and docs remain 100% SigmaOS-branded (`GPL-3.0-or-later`).
+
+- **Fleet Domain Benchmarks:** Debian debian-installer/live-build/mmdebstrap, LMDE/Linux Mint welcome/mintstick/mintlocale, Ubuntu/Pop!_OS HWE & PipeWire, Tails ephemeral /run credentials, MX Linux live persistence.
+- **Debian / Stable Baseline:** Debian `live-build`, `mmdebstrap`, `debian-installer` `preseed.cfg`, and `trixie` suite pinning
+- **Cross-Distro Inspiration:** Mint `live-installer`/`mintstick`, Pop!_OS `popsicle`/recovery refresh, Bodhi minimal low-RAM, and Kali read-only forensic boot
+- **Domain Engineering Rule:** Pin `trixie`, hold live credentials only in volatile `/run`, support UEFI+BIOS dual boot, and default disk writes to `--dry-run`.
+
+## 3. Phased Development Roadmap
+
+### Phase 1 — Active Milestone
+- Extend variant coverage (buildd/fakechroot profiles) and wire into the SigmaOS-ISO live image bootstrap path
+
+### Phase 2 — Open-Source OS Parity & Hardening
+- Verify `--dry-run`, `--json`, and preseed/partition validation tests (including malformed inputs).
+- Confirm `make debian-audit` and `SigmaOS-ISO` hygiene checks pass.
+- Document QEMU UEFI/BIOS boot-to-install verification evidence in `STATUS.md` and `wiki/`.
+
+### Phase 3 — Fleet Integration & Release Readiness
+- Keep `COMPONENT.toml` (`provides`/`depends_on`) and `tools-sigmaos.sh` synced with `SigmaOS/COMPONENTS.toml`.
+- Maintain AAA + FIRST unit and `tests/` CLI integration tests (including deterministic failure-path tests).
+- Sync `STATUS.md`, `CHANGELOG.md`, and `wiki/` to `origin/main` and `<repo>.wiki.git`.
+
+## 4. Verification Gate
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build
+cargo test
+```
+
+## 5. See Also
+
+- [Home](Home.md)
+- [README](../README.md) · [STATUS](../STATUS.md) · [COMPONENT.toml](../COMPONENT.toml)
+- [Future Plan: Linux & BSD Parity](https://github.com/AaryanSinghChauhan09/SigmaOS/wiki/Future-Plan-Linux-and-BSD-Parity)
+- [Competitor Parity & Gap Matrix](https://github.com/AaryanSinghChauhan09/SigmaOS/wiki/Competitor-Parity-And-Gap-Matrix)
